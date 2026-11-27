@@ -30,8 +30,22 @@
     border: 1px solid #34363e; background: #222329; color: #ece9e2;
   }
   button.ch small { display: block; font-size: 11px; font-weight: 400; color: #a09a8d; margin-top: 2px; }
+  button.ch .now {
+    display: block; font-size: 11px; font-weight: 400; color: #d2a06a;
+    margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
   button.ch.active { border-color: #d2a06a; background: #33302a; }
   button.ch:active { transform: scale(0.99); }
+  .epg {
+    border: 1px solid #34363e; background: #1a1b1f; border-radius: 10px;
+    padding: 10px 12px; margin-bottom: 14px; font-size: 13px; line-height: 1.55;
+    display: none;
+  }
+  .epg .cur { font-size: 14px; font-weight: 600; }
+  .epg .time { color: #d2a06a; font-weight: 400; }
+  .epg .desc { color: #a09a8d; margin-top: 2px; }
+  .epg .next { color: #a09a8d; margin-top: 6px; }
+  .epg .next b { color: #ece9e2; font-weight: 600; }
 </style>
 </head>
 <body>
@@ -42,6 +56,7 @@
     <span id="status">チャンネルを選んでください</span>
     <button class="fs" id="fsBtn" type="button">全画面</button>
   </div>
+  <div class="epg" id="epg"></div>
   <div class="grid" id="channels"></div>
 </div>
 <script src="/mpegts.js"></script>
@@ -49,10 +64,45 @@
   var video = document.getElementById('video');
   var statusEl = document.getElementById('status');
   var grid = document.getElementById('channels');
+  var epgEl = document.getElementById('epg');
   var player = null;
   var activeBtn = null;
+  var epgTimer = null;
+  var currentServiceId = null;
 
   function setStatus(t) { statusEl.textContent = t; }
+
+  function fmtTime(ms) {
+    var d = new Date(ms);
+    var h = d.getHours(), m = d.getMinutes();
+    return (h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m;
+  }
+  function fmtRange(p) { return fmtTime(p.startAt) + '–' + fmtTime(p.startAt + p.duration); }
+
+  function loadEpg(serviceId) {
+    fetch('/api/epg/' + serviceId)
+      .then(function (r) { return r.json(); })
+      .then(function (list) {
+        if (serviceId !== currentServiceId || !list.length) return;
+        var cur = list[0];
+        var html = '<div class="cur"><span class="time">' + fmtRange(cur) + '</span> ' +
+          escapeHtml(cur.name) + '</div>';
+        if (cur.description) html += '<div class="desc">' + escapeHtml(cur.description) + '</div>';
+        for (var i = 1; i < list.length; i++) {
+          html += '<div class="next"><span class="time">' + fmtRange(list[i]) + '</span> ' +
+            escapeHtml(list[i].name) + '</div>';
+        }
+        epgEl.innerHTML = html;
+        epgEl.style.display = 'block';
+      })
+      .catch(function () {});
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
 
   function stopPlayer() {
     if (player) {
@@ -65,6 +115,10 @@
 
   function play(serviceId, name, btn) {
     stopPlayer();
+    if (epgTimer) { clearInterval(epgTimer); epgTimer = null; }
+    currentServiceId = serviceId;
+    loadEpg(serviceId);
+    epgTimer = setInterval(function () { loadEpg(serviceId); }, 60000);
     if (activeBtn) activeBtn.classList.remove('active');
     activeBtn = btn;
     if (btn) btn.classList.add('active');
@@ -112,10 +166,24 @@
         sub.textContent = ch.name;
         btn.appendChild(label);
         btn.appendChild(sub);
+        btn.dataset.sid = svc.id;
         btn.addEventListener('click', function () { play(svc.id, svc.name, btn); });
         grid.appendChild(btn);
       });
       if (!grid.children.length) setStatus('受信できるチャンネルがありません');
+      fetch('/api/guide')
+        .then(function (r) { return r.json(); })
+        .then(function (guide) {
+          Array.prototype.forEach.call(grid.children, function (btn) {
+            var g = guide[btn.dataset.sid];
+            if (!g || !g.now) return;
+            var now = document.createElement('span');
+            now.className = 'now';
+            now.textContent = '▶ ' + g.now.name + '（' + fmtRange(g.now) + '）';
+            btn.appendChild(now);
+          });
+        })
+        .catch(function () {});
     })
     .catch(function () { setStatus('チャンネル一覧の取得に失敗しました'); });
 </script>

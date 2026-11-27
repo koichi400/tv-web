@@ -29,6 +29,106 @@ function proxyJson(res, upstreamPath) {
   }).on('error', () => { res.writeHead(502); res.end('{"error":"mirakurun unreachable"}'); });
 }
 
+// --- EPG (program guide) ---
+// Mirakurun's /api/programs returns every program for every service
+// (~13 MB), so it is fetched at most once per 5 minutes and trimmed
+// down to the fields the player needs.
+let epgCache = { at: 0, programs: [] };
+
+function loadPrograms() {
+  const now = Date.now();
+  if (now - epgCache.at < 5 * 60 * 1000 && epgCache.programs.length) {
+    return Promise.resolve(epgCache.programs);
+  }
+  return new Promise((resolve) => {
+    http.get(MIRAKURUN + '/api/programs', (up) => {
+      const chunks = [];
+      up.on('data', (c) => chunks.push(c));
+      up.on('end', () => {
+        try {
+          const raw = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          const slim = raw.map((p) => ({
+            sid: String(p.networkId * 100000 + p.serviceId),
+            startAt: p.startAt,
+            duration: p.duration,
+            name: p.name || '',
+            description: p.description || ''
+          })).sort((a, b) => a.startAt - b.startAt);
+          epgCache = { at: Date.now(), programs: slim };
+          resolve(slim);
+        } catch (e) { resolve(epgCache.programs); }
+      });
+    }).on('error', () => resolve(epgCache.programs));
+  });
+}
+
+async function guideJson(res) {
+  const programs = await loadPrograms();
+  const now = Date.now();
+  const byService = {};
+  for (const p of programs) {
+    if (p.startAt + p.duration <= now) continue;
+    const g = byService[p.sid] || (byService[p.sid] = { now: null, next: null });
+    if (!g.now) g.now = { name: p.name, startAt: p.startAt, duration: p.duration };
+    else if (!g.next) g.next = { name: p.name, startAt: p.startAt, duration: p.duration };
+    // programs are sorted, so the first two future entries are now/next
+  }
+  res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' });
+  res.end(JSON.stringify(byService));
+}
+
+async function epgJson(res, sid) {
+  const programs = await loadPrograms();
+  const now = Date.now();
+  const list = programs
+    .filter((p) => p.sid === sid && p.startAt + p.duration > now)
+    .slice(0, 4)
+    .map((p) => ({
+      name: p.name, startAt: p.startAt, duration: p.duration,
+      description: p.description.slice(0, 300)
+    }));
+  res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-cache' });
+  res.end(JSON.stringify(list));
+}
+
+// --- Kodi support ---
+// Kodi (IPTV Simple Client) cannot send Mirakurun's priority header, so
+// it plays through this proxy instead: the same shared priority counter
+// as the web player, with the raw TS passed through untranscoded. The
+// playlist route generates an M3U whose entries point at the proxy, so
+// the last playback started — web or Kodi — always wins the tuner.
+function kodiStream(req, res, type, channel) {
+  const upstream = MIRAKURUN + '/api/channels/' + type + '/' + channel + '/stream';
+  const upReq = http.get(upstream, { headers: { 'X-Mirakurun-Priority': String(nextPriority()) } }, (up) => {
+    res.writeHead(up.statusCode || 502, { 'Content-Type': 'video/mp2t', 'Cache-Control': 'no-cache', 'Connection': 'keep-alive' });
+    up.pipe(res);
+  });
+  upReq.on('error', () => { try { res.writeHead(502); res.end(); } catch (e) {} });
+  res.on('close', () => { try { upReq.destroy(); } catch (e) {} });
+}
+
+function playlist(req, res) {
+  http.get(MIRAKURUN + '/api/channels', (up) => {
+    const chunks = [];
+    up.on('data', (c) => chunks.push(c));
+    up.on('end', () => {
+      try {
+        const channels = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        const host = req.headers.host || 'localhost';
+        let out = '#EXTM3U\n';
+        for (const ch of channels) {
+          if (!ch.services || !ch.services.length) continue;
+          const svc = ch.services[0];
+          out += '#EXTINF:-1 tvg-id="' + svc.id + '" tvg-name="' + svc.name + '" group-title="' + ch.type + '",' + svc.name + '\n';
+          out += 'http://' + host + '/kodi/' + ch.type + '/' + ch.channel + '/stream\n';
+        }
+        res.writeHead(200, { 'Content-Type': 'application/x-mpegurl', 'Cache-Control': 'no-cache' });
+        res.end(out);
+      } catch (e) { res.writeHead(502); res.end(); }
+    });
+  }).on('error', () => { res.writeHead(502); res.end(); });
+}
+
 // Single-tuner policy: the newest playback wins.
 // There is only one tuner, so two different channels can never play at once.
 // When a new stream starts, any active stream for a DIFFERENT service is
@@ -39,6 +139,14 @@ function proxyJson(res, upstreamPath) {
 const activeStreams = new Map(); // serviceId -> Set of { ff, res }
 let priorityCounter = 1;
 
+// One shared counter for every viewing path (web player and the Kodi
+// proxy below), so whichever playback starts last always wins the tuner.
+function nextPriority() {
+  const p = priorityCounter;
+  priorityCounter = priorityCounter >= 900 ? 1 : priorityCounter + 1;
+  return p;
+}
+
 function streamService(res, id) {
   for (const [otherId, set] of activeStreams) {
     if (otherId === id) continue;
@@ -48,8 +156,7 @@ function streamService(res, id) {
     }
     activeStreams.delete(otherId);
   }
-  const priority = priorityCounter;
-  priorityCounter = priorityCounter >= 900 ? 1 : priorityCounter + 1;
+  const priority = nextPriority();
   const src = MIRAKURUN + '/api/services/' + id + '/stream';
   const args = [
     '-hide_banner', '-loglevel', 'error',
@@ -87,6 +194,21 @@ const server = http.createServer((req, res) => {
   if (pathname === '/') serveFile(res, 'index.html', 'text/html; charset=utf-8');
   else if (pathname === '/mpegts.js') serveFile(res, 'mpegts.js', 'application/javascript');
   else if (pathname === '/api/channels') proxyJson(res, '/api/channels');
+  else if (pathname === '/api/guide') guideJson(res);
+  else if (pathname.startsWith('/api/epg/')) {
+    const id = pathname.slice('/api/epg/'.length);
+    if (!/^\d+$/.test(id)) { res.writeHead(400); res.end('bad service id'); return; }
+    epgJson(res, id);
+  }
+  else if (pathname === '/playlist.m3u') playlist(req, res);
+  else if (pathname.startsWith('/kodi/')) {
+    const parts = pathname.split('/'); // ['', 'kodi', type, channel, 'stream']
+    const type = parts[2], channel = parts[3];
+    if (parts.length !== 5 || parts[4] !== 'stream' || !/^(GR|BS|CS)$/.test(type || '') || !/^[A-Za-z0-9_]+$/.test(channel || '')) {
+      res.writeHead(400); res.end('bad kodi path'); return;
+    }
+    kodiStream(req, res, type, channel);
+  }
   else if (pathname.startsWith('/stream/')) {
     const id = pathname.slice('/stream/'.length);
     if (!/^\d+$/.test(id)) { res.writeHead(400); res.end('bad service id'); return; }
