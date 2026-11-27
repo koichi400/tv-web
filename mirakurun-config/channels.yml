@@ -1,0 +1,39 @@
+- name: NHK G
+  type: GR
+  channel: '557142857'
+
+- name: NHK E
+  type: GR
+  channel: '551142857'
+
+- name: NTV
+  type: GR
+  channel: '545142857'
+
+- name: EX
+  type: GR
+  channel: '539142857'
+
+- name: TX
+  type: GR
+  channel: '533142857'
+
+- name: TBS
+  type: GR
+  channel: '527142857'
+
+- name: CX
+  type: GR
+  channel: '521142857'
+
+- name: MX
+  type: GR
+  channel: '515142857'
+
+- name: tvk
+  type: GR
+  channel: '503142857'
+
+- name: CTC
+  type: GR
+  channel: '575142857'

@@ -1,0 +1,7 @@
+# Sample paths: <DTV> is the folder where the DT295 tools are installed.
+- name: DT295-GR
+  types:
+    - GR
+  command: <DTV>\BonDriver\dt295.exe tune --connect 127.0.0.1:41200 --ter <channel>
+  decoder: ~
+  isDisabled: false
