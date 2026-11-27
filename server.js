@@ -205,6 +205,10 @@ const server = http.createServer((req, res) => {
 
   if (pathname === '/') serveFile(res, 'index.html', 'text/html; charset=utf-8');
   else if (pathname === '/mpegts.js') serveFile(res, 'mpegts.js', 'application/javascript');
+  else if (pathname === '/manifest.webmanifest') serveFile(res, 'manifest.webmanifest', 'application/manifest+json');
+  else if (pathname === '/sw.js') serveFile(res, 'sw.js', 'application/javascript');
+  else if (pathname === '/icon-192.png') serveFile(res, 'icon-192.png', 'image/png');
+  else if (pathname === '/icon-512.png') serveFile(res, 'icon-512.png', 'image/png');
   else if (pathname === '/api/channels') proxyJson(res, '/api/channels');
   else if (pathname === '/api/guide') guideJson(res);
   else if (pathname.startsWith('/api/epg/')) {

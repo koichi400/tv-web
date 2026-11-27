@@ -4,6 +4,12 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TV Web Player</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#101114">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -239,6 +245,10 @@
       setInterval(refreshGuide, 60000);
     })
     .catch(function () { setStatus('チャンネル一覧の取得に失敗しました'); });
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('/sw.js').catch(function () {});
+  }
 </script>
 </body>
 </html>
