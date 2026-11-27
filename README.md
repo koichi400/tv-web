@@ -1,11 +1,11 @@
 # tv-web — 軽量Webテレビプレイヤー
 
-Mirakurun から地デジをブラウザで見るための小さなWebプレイヤー。
+Mirakurun から地デジ/BS/CS をブラウザで見るための小さなWebプレイヤー。
 Kodi のない環境（Fire TV Stick の Silk ブラウザ等）でも再生できるように作った。
 
 ## 仕組み
 
-- 地デジの映像は MPEG-2 で、ブラウザはそのまま再生できない。
+- 放送の映像は MPEG-2 で、ブラウザはそのまま再生できない。
   そのため `server.js` が Mirakurun のサービスストリームを受け取り、
   ffmpeg（Intel Quick Sync: `h264_qsv` + `yadif`）で H.264/AAC にリアルタイム変換して配信する。
 - プレイヤー側は同梱の mpegts.js（v1.7.3）で MSE 再生する。
@@ -52,4 +52,5 @@ netsh advfirewall firewall add rule name="TV Web 40773" dir=in action=allow prot
 ## 注意
 
 - B-CAS カードを抜いている間はチューナーからのストリームが通常の数%しか流れず、再生できない（故障ではない）。
+- BS/CS の受信にはアンテナ電源（DC15V）が別途必要。PIX-DT295 は給電しないので、テレビ等が給電していない時間帯は衛星放送が流れず再生できない（電源供給器で常時給電すれば解消する）。
 - 映像ビットレートは約 6 Mbps。チャンネル切替時は変換開始まで数秒かかる。
