@@ -1,39 +1,40 @@
-# tv-web — 軽量Webテレビプレイヤー
+# tv-web — Lightweight Web TV Player
 
-Mirakurun から地デジ/BS/CS をブラウザで見るための小さなWebプレイヤー。
-Kodi のない環境（Fire TV Stick の Silk ブラウザ等）でも再生できるように作った。
+A small web player for watching terrestrial / BS / CS broadcasts from Mirakurun in a browser.
+Built for environments without Kodi (e.g., the Silk browser on a Fire TV Stick).
 
-## 仕組み
+## How it works
 
-- 放送の映像は MPEG-2 で、ブラウザはそのまま再生できない。
-  そのため `server.js` が Mirakurun のサービスストリームを受け取り、
-  ffmpeg（Intel Quick Sync: `h264_qsv` + `yadif`）で H.264/AAC にリアルタイム変換して配信する。
-- プレイヤー側は同梱の mpegts.js（v1.7.3）で MSE 再生する。
-- チャンネル一覧は Mirakurun の `/api/channels` をプロキシして表示する。
-- チューナーは1つだけなので、他の視聴と同時には使えない（後勝ちで切り替わる）。
+- Broadcast video is MPEG-2, which browsers cannot play directly.
+  `server.js` takes a service stream from Mirakurun and transcodes it to H.264/AAC
+  in real time with ffmpeg (Intel Quick Sync: `h264_qsv` + `yadif`).
+- The player side uses the bundled mpegts.js (v1.7.3) for MSE playback.
+- The channel list is proxied from Mirakurun's `/api/channels`.
+- There is only one tuner, so this cannot be used simultaneously with other viewing
+  (the latest request wins and switches the tuner).
 
-## ファイル
+## Files
 
-| ファイル | 役割 |
+| File | Role |
 |---|---|
-| `server.js` | 本体（Node.js 標準モジュールのみ、依存なし）。ポート 40773 |
-| `index.html` | プレイヤーページ |
-| `mpegts.js` | mpegts.js v1.7.3（vendored） |
-| `tv-web-start.cmd` | 常駐起動用ラッパー（ログ追記つき） |
-| `mirakurun-config/` | 参考: Mirakurun / PIX-DT295 の設定と起動ラッパーのサンプル（パスはプレースホルダ） |
+| `server.js` | The server itself (Node.js built-in modules only, no dependencies). Port 40773 |
+| `index.html` | Player page |
+| `mpegts.js` | mpegts.js v1.7.3 (vendored) |
+| `tv-web-start.cmd` | Wrapper for running as a resident service (with log append) |
+| `mirakurun-config/` | Reference: sample Mirakurun / PIX-DT295 config and startup wrappers (paths are placeholders) |
 
-## 設定
+## Configuration
 
-環境変数で上書きできる（未指定時のデフォルト）:
+Overridable via environment variables (defaults shown):
 
-| 変数 | デフォルト | 意味 |
+| Variable | Default | Meaning |
 |---|---|---|
-| `TVWEB_FFMPEG` | `../ffmpeg/ffmpeg.exe`（本アプリの隣のフォルダ） | ffmpeg のパス |
-| `TVWEB_MIRAKURUN` | `http://127.0.0.1:40772` | Mirakurun のベースURL |
+| `TVWEB_FFMPEG` | `../ffmpeg/ffmpeg.exe` (folder next to this app) | Path to ffmpeg |
+| `TVWEB_MIRAKURUN` | `http://127.0.0.1:40772` | Mirakurun base URL |
 
-## Windows での常駐化（例）
+## Running as a service on Windows (example)
 
-配置先を `C:\DTV\tv-web\`、ffmpeg を `C:\DTV\ffmpeg\` とした場合:
+With the app deployed to `C:\DTV\tv-web\` and ffmpeg in `C:\DTV\ffmpeg\`:
 
 ```powershell
 schtasks /Create /TN tv-web /TR "C:\DTV\tv-web-start.cmd" /SC ONSTART /RU SYSTEM /F
@@ -41,16 +42,16 @@ schtasks /Run /TN tv-web
 netsh advfirewall firewall add rule name="TV Web 40773" dir=in action=allow protocol=TCP localport=40773 remoteip=100.64.0.0/10,192.168.0.0/24
 ```
 
-（ファイアウォールの許可範囲は Tailscale の CGNAT 帯域と自宅LANの例。環境に合わせて変更すること）
+(The firewall scope above covers the Tailscale CGNAT range and a home LAN as an example. Adjust to your environment.)
 
-## アクセス
+## Access
 
-- 同一LAN内: `http://<サーバーのLAN IP>:40773`
-- Tailscale 経由: `http://<サーバーのTailscale IP>:40773`
-- 外部公開する場合はリバースプロキシや Cloudflare Tunnel + Access 等で認証をかけること（本アプリ自体に認証はない）
+- Same LAN: `http://<server LAN IP>:40773`
+- Over Tailscale: `http://<server Tailscale IP>:40773`
+- If you expose it publicly, put authentication in front of it (reverse proxy, Cloudflare Tunnel + Access, etc.) — the app itself has no authentication.
 
-## 注意
+## Notes
 
-- B-CAS カードを抜いている間はチューナーからのストリームが通常の数%しか流れず、再生できない（故障ではない）。
-- BS/CS の受信にはアンテナ電源（DC15V）が別途必要。PIX-DT295 は給電しないので、テレビ等が給電していない時間帯は衛星放送が流れず再生できない（電源供給器で常時給電すれば解消する）。
-- 映像ビットレートは約 6 Mbps。チャンネル切替時は変換開始まで数秒かかる。
+- While the B-CAS card is removed, the tuner delivers only a few percent of the normal stream rate and playback fails (this is not a malfunction).
+- Receiving BS/CS requires a separate antenna power supply (DC 15V). The PIX-DT295 does not supply power, so satellite broadcasts will not flow while no other device is feeding the line. This is resolved by constant power supply — e.g., a TV's BS/CS antenna power setting set to "On" (which keeps DC 15V supplied even in standby), or a power inserter.
+- Video bitrate is about 6 Mbps. After switching channels, transcoding takes a few seconds to start.
