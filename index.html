@@ -46,6 +46,21 @@
   .epg .desc { color: #a09a8d; margin-top: 2px; }
   .epg .next { color: #a09a8d; margin-top: 6px; }
   .epg .next b { color: #ece9e2; font-weight: 600; }
+  h2.guide-title { font-size: 15px; font-weight: 600; margin: 4px 0 8px; }
+  h2.guide-title span { font-size: 11px; font-weight: 400; color: #a09a8d; margin-left: 6px; }
+  .guide { border: 1px solid #34363e; border-radius: 10px; overflow: hidden; margin-bottom: 14px; }
+  .grow {
+    display: flex; gap: 10px; align-items: baseline; width: 100%; text-align: left;
+    font: inherit; font-size: 13px; cursor: pointer; padding: 9px 12px;
+    background: #1a1b1f; color: #ece9e2; border: none; border-bottom: 1px solid #26272c;
+  }
+  .grow:last-child { border-bottom: none; }
+  .grow .gname { flex: 0 0 118px; font-weight: 600; font-size: 13px; }
+  .grow .gnow { flex: 1; min-width: 0; }
+  .grow .gnext { flex: 1; min-width: 0; color: #a09a8d; }
+  .grow .time { color: #d2a06a; margin-right: 4px; }
+  .grow.active { background: #33302a; }
+  @media (max-width: 640px) { .grow .gnext { display: none; } .grow .gname { flex-basis: 96px; } }
 </style>
 </head>
 <body>
@@ -57,6 +72,8 @@
     <button class="fs" id="fsBtn" type="button">全画面</button>
   </div>
   <div class="epg" id="epg"></div>
+  <h2 class="guide-title">番組表<span>タップで再生</span></h2>
+  <div class="guide" id="guide"></div>
   <div class="grid" id="channels"></div>
 </div>
 <script src="/mpegts.js"></script>
@@ -69,6 +86,8 @@
   var activeBtn = null;
   var epgTimer = null;
   var currentServiceId = null;
+  var channelList = [];
+  var guideEl = document.getElementById('guide');
 
   function setStatus(t) { statusEl.textContent = t; }
 
@@ -101,6 +120,50 @@
   function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function refreshGuide() {
+    fetch('/api/guide')
+      .then(function (r) { return r.json(); })
+      .then(applyGuide)
+      .catch(function () {});
+  }
+
+  function applyGuide(guide) {
+    Array.prototype.forEach.call(grid.children, function (btn) {
+      var g = guide[btn.dataset.sid];
+      var span = btn.querySelector('.now');
+      if (!g || !g.now) { if (span) span.remove(); return; }
+      if (!span) { span = document.createElement('span'); span.className = 'now'; btn.appendChild(span); }
+      span.textContent = '▶ ' + g.now.name + '（' + fmtRange(g.now) + '）';
+    });
+    guideEl.innerHTML = '';
+    channelList.forEach(function (ch) {
+      if (!ch.services || !ch.services.length) return;
+      var svc = ch.services[0];
+      var g = guide[svc.id];
+      var row = document.createElement('button');
+      row.className = 'grow' + (String(svc.id) === String(currentServiceId) ? ' active' : '');
+      row.type = 'button';
+      var name = document.createElement('span');
+      name.className = 'gname';
+      name.textContent = svc.name;
+      row.appendChild(name);
+      var now = document.createElement('span');
+      now.className = 'gnow';
+      now.innerHTML = g && g.now
+        ? '<span class="time">' + fmtRange(g.now) + '</span>' + escapeHtml(g.now.name)
+        : '—';
+      row.appendChild(now);
+      var next = document.createElement('span');
+      next.className = 'gnext';
+      next.innerHTML = g && g.next
+        ? '<span class="time">' + fmtRange(g.next) + '</span>' + escapeHtml(g.next.name)
+        : '';
+      row.appendChild(next);
+      row.addEventListener('click', function () { play(svc.id, svc.name, row); });
+      guideEl.appendChild(row);
     });
   }
 
@@ -171,19 +234,9 @@
         grid.appendChild(btn);
       });
       if (!grid.children.length) setStatus('受信できるチャンネルがありません');
-      fetch('/api/guide')
-        .then(function (r) { return r.json(); })
-        .then(function (guide) {
-          Array.prototype.forEach.call(grid.children, function (btn) {
-            var g = guide[btn.dataset.sid];
-            if (!g || !g.now) return;
-            var now = document.createElement('span');
-            now.className = 'now';
-            now.textContent = '▶ ' + g.now.name + '（' + fmtRange(g.now) + '）';
-            btn.appendChild(now);
-          });
-        })
-        .catch(function () {});
+      channelList = channels;
+      refreshGuide();
+      setInterval(refreshGuide, 60000);
     })
     .catch(function () { setStatus('チャンネル一覧の取得に失敗しました'); });
 </script>

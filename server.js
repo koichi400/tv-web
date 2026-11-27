@@ -99,6 +99,14 @@ async function epgJson(res, sid) {
 // the last playback started — web or Kodi — always wins the tuner.
 function kodiStream(req, res, type, channel) {
   const upstream = MIRAKURUN + '/api/channels/' + type + '/' + channel + '/stream';
+  proxyTs(req, res, upstream);
+}
+
+function kodiServiceStream(req, res, id) {
+  proxyTs(req, res, MIRAKURUN + '/api/services/' + id + '/stream');
+}
+
+function proxyTs(req, res, upstream) {
   const upReq = http.get(upstream, { headers: { 'X-Mirakurun-Priority': String(nextPriority()) } }, (up) => {
     res.writeHead(up.statusCode || 502, { 'Content-Type': 'video/mp2t', 'Cache-Control': 'no-cache', 'Connection': 'keep-alive' });
     up.pipe(res);
@@ -115,12 +123,16 @@ function playlist(req, res) {
       try {
         const channels = JSON.parse(Buffer.concat(chunks).toString('utf8'));
         const host = req.headers.host || 'localhost';
-        let out = '#EXTM3U\n';
+        // url-tvg points Kodi at the XMLTV guide (proxied below); its
+        // channel ids are Mirakurun service ids, matching the tvg-id of
+        // each entry. One entry per service, like Mirakurun's own list.
+        let out = '#EXTM3U url-tvg="http://' + host + '/api/iptv/xmltv"\n';
         for (const ch of channels) {
           if (!ch.services || !ch.services.length) continue;
-          const svc = ch.services[0];
-          out += '#EXTINF:-1 tvg-id="' + svc.id + '" tvg-name="' + svc.name + '" group-title="' + ch.type + '",' + svc.name + '\n';
-          out += 'http://' + host + '/kodi/' + ch.type + '/' + ch.channel + '/stream\n';
+          for (const svc of ch.services) {
+            out += '#EXTINF:-1 tvg-id="' + svc.id + '" tvg-name="' + svc.name + '" group-title="' + ch.type + '",' + svc.name + '\n';
+            out += 'http://' + host + '/kodi/' + svc.id + '/stream\n';
+          }
         }
         res.writeHead(200, { 'Content-Type': 'application/x-mpegurl', 'Cache-Control': 'no-cache' });
         res.end(out);
@@ -201,8 +213,13 @@ const server = http.createServer((req, res) => {
     epgJson(res, id);
   }
   else if (pathname === '/playlist.m3u') playlist(req, res);
+  else if (pathname === '/api/iptv/xmltv') proxyJson(res, '/api/iptv/xmltv');
   else if (pathname.startsWith('/kodi/')) {
-    const parts = pathname.split('/'); // ['', 'kodi', type, channel, 'stream']
+    const parts = pathname.split('/'); // ['', 'kodi', ...]
+    if (parts.length === 4 && parts[3] === 'stream' && /^\d+$/.test(parts[2] || '')) {
+      kodiServiceStream(req, res, parts[2]);
+      return;
+    }
     const type = parts[2], channel = parts[3];
     if (parts.length !== 5 || parts[4] !== 'stream' || !/^(GR|BS|CS)$/.test(type || '') || !/^[A-Za-z0-9_]+$/.test(channel || '')) {
       res.writeHead(400); res.end('bad kodi path'); return;
